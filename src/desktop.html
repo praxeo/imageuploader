@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Relay</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'><path fill='%23{{COLOR}}' d='M0 0h8v8H0z'/><path fill='%23fff' d='M2 1h4v6H2z'/></svg>">
+<style>
+:root { color-scheme: light dark; --pair: #{{COLOR}}; --bg: #fff; --ink: #16181a; --mute: #5b6166; --plate: #eceeef }
+@media (prefers-color-scheme: dark) { :root { --bg: #17191b; --ink: #f2f3f4; --mute: #a4abb0; --plate: #26292c } }
+* { box-sizing: border-box; margin: 0 }
+body { font: 1.0625rem/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg) }
+h1, button, a { font-family: Bahnschrift, "DIN Alternate", system-ui, sans-serif }
+h1 { font-size: clamp(2.5rem, 5vw, 4.25rem); line-height: 1.05; text-wrap: balance }
+
+#pair { display: grid; grid-template-columns: auto minmax(0, 30rem); gap: 2rem clamp(2rem, 6vw, 5rem); place-content: center; align-items: center; min-height: 100vh; padding: 2rem; color: #fff; background: var(--pair) }
+.qr { padding: 1.5rem; background: #fff; view-transition-name: qr }
+.qr svg { display: block; width: min(22rem, 60vh, 100vw - 7rem); height: auto }
+#sub { margin-top: 1rem; font-size: 1.25rem }
+
+button, a { display: inline-block; padding: .6rem 1rem; border: 1px solid; border-radius: 6px; font-size: 1rem; line-height: 1.2; color: inherit; background: none; text-decoration: none; cursor: pointer }
+:focus-visible { outline: 3px solid; outline-offset: 3px }
+#link { margin-top: 1.75rem }
+.copy { min-width: 6.5rem; border-color: var(--pair); color: #fff; background: var(--pair) }
+.copy:focus-visible { outline-color: var(--ink) }
+
+.items #pair { min-height: 0; place-content: start; gap: 1.5rem; padding: 1rem 1.5rem }
+.items .qr { padding: .5rem }
+.items .qr svg { width: 9rem }
+.items h1 { font-size: 1.75rem }
+.items #sub { margin-top: .25rem; font-size: 1.0625rem }
+.items #link { display: none }
+.off { --pair: #54595e }
+.off .qr { opacity: .25 }
+
+main { display: none; padding: 1.5rem }
+.items main { display: block }
+#list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(22rem, 100%), 1fr)); gap: 2rem 1.5rem; align-items: start }
+article > img { display: block; width: 100%; height: min(30rem, 65vh); object-fit: scale-down; background: var(--plate) }
+.name { padding: 1.5rem; font-size: 1.25rem; overflow-wrap: anywhere; background: var(--plate) }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem }
+.bar span { margin-left: auto; color: var(--mute) }
+.note { max-width: 44rem; margin-top: 2.5rem; color: var(--mute) }
+
+@media (max-width: 760px) { #pair { grid-template-columns: minmax(0, 1fr); justify-items: start } .items #pair { grid-template-columns: auto minmax(0, 1fr) } }
+/* On a phone there is nothing to scan; the headline says to use a computer. */
+@media (max-width: 760px) and (pointer: coarse) { .qr, #link { display: none } }
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important } }
+</style>
+</head>
+<body>
+<header id="pair">
+  <div class="qr" role="img" aria-label="QR code that opens the sending page on your phone">{{QR}}</div>
+  <div>
+    <div role="status"><h1 id="head"></h1><p id="sub"></p></div>
+    <button id="link">Copy link instead</button>
+  </div>
+</header>
+
+<main>
+  <div id="list"></div>
+  <p class="note">Photos are never stored, so they’re gone when you close this page. Files are deleted after 24 hours. If a copied photo won’t paste, right-click it and choose Copy image.</p>
+</main>
+
+<template id="photo"><article><img alt="Photo from your phone"><div class="bar"><button class="copy">Copy</button><button class="turn">Rotate</button><a>Download</a><span></span></div></article></template>
+<template id="file"><article><p class="name"></p><div class="bar"><a>Download</a><span></span></div></article></template>
+
+<script>
+const $ = id => document.getElementById(id);
+const room = location.pathname.split("/")[2];
+const token = "{{TOKEN}}";
+const narrowTouch = matchMedia("(max-width: 760px) and (pointer: coarse)").matches;
+
+const SAY = {
+  scan: narrowTouch
+    ? ["Open this page on your computer", "Then scan the code there with this phone."]
+    : ["Scan with your phone’s camera", "The photos and files you send show up right here."],
+  phone: ["Phone connected", "Choose photos or files on your phone."],
+  items: ["Phone connected", "Send more, or scan with another phone."],
+  lost: ["Reconnecting…", "Keep this page open. You can send again once it’s back."],
+  moved: ["Open in another tab", "Reload this page to use it here instead."]
+};
+let phone = false, count = 0, retry = 1000, meta;
+
+function show(state) {
+  [$("head").textContent, $("sub").textContent] = SAY[state || (count ? "items" : phone ? "phone" : "scan")];
+  document.body.classList.toggle("off", Boolean(state));
+}
+
+function connect() {
+  const ws = new WebSocket(location.origin.replace("http", "ws") + "/r/" + room + "/ws?token=" + token);
+  // Some network proxies drop sockets that go quiet.
+  const ping = setInterval(() => ws.readyState === 1 && ws.send("ping"), 30000);
+
+  ws.onmessage = ({ data }) => {
+    if (typeof data !== "string") return addPhoto(new Blob([data], { type: "image/jpeg" }), meta);
+    const msg = JSON.parse(data);
+    if (msg.type === "ready") { retry = 1000; show(); }
+    if (msg.type === "phone") { phone = true; show(); }
+    if (msg.type === "image-meta") meta = msg;
+    if (msg.type === "file-ready") addFile(msg);
+  };
+  ws.onclose = ({ code }) => {
+    clearInterval(ping);
+    if (code === 4001) return show("moved");
+    show("lost");
+    setTimeout(connect, retry);
+    retry = Math.min(retry * 2, 15000);
+  };
+}
+
+function add(id) {
+  const card = $(id).content.firstElementChild.cloneNode(true);
+  $("list").prepend(card);
+  phone = true;
+  document.title = ++count + " received";
+  const reveal = () => { document.body.classList.add("items"); show(); };
+  if (count > 1 || !document.startViewTransition) reveal();
+  else document.startViewTransition(reveal).ready.catch(() => {});
+  return sel => card.querySelector(sel);
+}
+
+function addPhoto(original, { filename }) {
+  const el = add("photo");
+  let blob = original, turns = 0;
+
+  function draw() {
+    URL.revokeObjectURL(el("a").href);
+    el("img").src = el("a").href = URL.createObjectURL(blob);
+    el("a").download = filename;
+    el("span").textContent = size(blob.size);
+  }
+  draw();
+
+  el(".turn").onclick = async () => {
+    turns = (turns + 1) % 4;
+    blob = turns ? await encode(original, turns, "image/jpeg") : original;
+    draw();
+  };
+  el(".copy").onclick = async () => {
+    let said = "Copied";
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": encode(blob, 0, "image/png") })]);
+    } catch { said = "Right-click the photo to copy"; }
+    el(".copy").textContent = said;
+    setTimeout(() => el(".copy").textContent = "Copy", 2500);
+  };
+}
+
+function addFile({ id, filename, size: bytes }) {
+  const el = add("file");
+  el(".name").textContent = filename;
+  el("span").textContent = size(bytes);
+  el("a").href = "/files/" + room + "/" + id + "?token=" + token;
+  el("a").download = filename;
+}
+
+async function encode(blob, turns, type) {
+  const im = await createImageBitmap(blob);
+  const c = document.createElement("canvas");
+  [c.width, c.height] = turns % 2 ? [im.height, im.width] : [im.width, im.height];
+  const g = c.getContext("2d");
+  g.translate(c.width / 2, c.height / 2);
+  g.rotate(turns * Math.PI / 2);
+  g.drawImage(im, -im.width / 2, -im.height / 2);
+  return new Promise(done => c.toBlob(done, type, 0.92));
+}
+
+function size(n) {
+  const i = n < 1e6 ? 0 : n < 1e9 ? 1 : 2;
+  return (n / 1024 ** (i + 1)).toFixed(i) + [" KB", " MB", " GB"][i];
+}
+
+$("link").onclick = async () => {
+  const url = location.origin + "/u/" + room + "?token=" + token;
+  try { await navigator.clipboard.writeText(url); $("link").textContent = "Link copied"; }
+  catch { prompt("Copy this link and open it on your phone", url); }
+};
+
+show();
+connect();
+</script>
+</body>
+</html>

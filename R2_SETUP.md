@@ -1,13 +1,12 @@
 # R2 file-transfer setup
 
-The existing QR code supports both photo and generic file transfers:
+The same phone page sends both photos and any other type of file:
 
-1. Keep the destination desktop browser open on the Photo Relay page.
+1. Keep the Photo Relay page open on the computer.
 2. Scan its QR code with the phone.
-3. On the phone page, select **Send documents or other files instead**.
-4. Select and send one or more files.
-5. A **Download file** button appears in the destination browser when each
-   upload completes.
+3. On the phone page, tap **Choose files**, pick one or more, and tap **Send**.
+4. Each file appears on the computer with a **Download** button when its upload
+   completes.
 
 Files use 8 MiB multipart uploads, can be up to 5 GiB, and are automatically
 deleted after 24 hours. The original photo route retains its 3 MiB JPEG limit.
