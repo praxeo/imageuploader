@@ -8,6 +8,8 @@
 
 export const FILE_CHUNK = 8 * 1024 * 1024;
 export const TAG = 16; // bytes AES-GCM adds to whatever it seals
+export const FILE_MAX = 1024 ** 3;
+export const sealedSize = size => size + Math.ceil(size / FILE_CHUNK) * TAG;
 
 const IV = 12;
 const POINT = 65; // an uncompressed P-256 public key
