@@ -8,8 +8,9 @@ The same phone page sends both photos and any other type of file:
 4. Each file appears on the computer with a **Download** button when its upload
    completes.
 
-Files use 8 MiB multipart uploads, can be up to 5 GiB, and are automatically
-deleted after 24 hours. The original photo route retains its 3 MiB JPEG limit.
+Files can be up to 1 GB. The phone encrypts them in 8 MiB pieces, so the bucket
+holds only unreadable data, which is deleted within 24 hours. Photos never reach
+the bucket.
 
 ## One-time Cloudflare dashboard setup
 
