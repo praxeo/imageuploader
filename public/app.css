@@ -1,0 +1,150 @@
+/* Every color and font comes from this block. Source: the UAB Medicine brand guide,
+   https://www.uab.edu/brandguide/uab-medicine/colors and /fonts. Arial is the guide's
+   substitute where Aktiv Grotesk is not installed. --urgent is the "urgency" color in
+   UAB Medicine's website guide; the brand guide has none. */
+:root {
+  color-scheme: light;
+  --green: #1a5632;     /* UAB Green */
+  --deep: #033319;      /* Dragon's Lair Green */
+  --tint: #e8f7ed;      /* Ever Loyal Evergreen, 10% */
+  --paper: #fff;
+  --plate: #f1f2f2;     /* neutrals */
+  --line: #d1d3d4;
+  --ink: #000;
+  --urgent: #cf4920;
+  --font: "Aktiv Grotesk", "aktiv-grotesk", Arial, Helvetica, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+body { font: 1.0625rem/1.5 var(--font); color: var(--ink); background: var(--paper) }
+h1, h2, .brand { color: var(--deep); font-weight: 600; line-height: 1.15; text-wrap: balance }
+svg { width: 1.15em; height: 1.15em; flex: none; fill: none; stroke: currentColor; stroke-width: 2.25 }
+button, a { font: inherit; color: inherit; cursor: pointer }
+:focus-visible { outline: 3px solid var(--deep); outline-offset: 3px }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line) }
+.brand { font-size: 1.25rem }
+.lock { display: flex; align-items: center; gap: .4rem; color: var(--green); font-size: .9375rem }
+.lock svg { width: 1.35em; height: 1.35em }
+.broken .lock, .unsafe .lock, .insecure .lock { display: none }
+.code { font-weight: 600; letter-spacing: .04em; white-space: nowrap }
+.check { display: none }
+
+/* ---- the computer ---- */
+
+.desk { display: grid; grid-template-columns: minmax(22rem, 42vw) minmax(0, 1fr); min-height: 100vh }
+#pair { display: grid; place-content: center; justify-items: center; padding: 2rem; color: #fff; background: var(--green) }
+.qr { padding: 2rem; background: #fff; view-transition-name: qr }
+.qr svg { display: block; width: min(23rem, 30vw, 62vh); height: auto; fill: var(--deep); stroke: none; shape-rendering: crispEdges }
+#more, #keep, .from { display: none }
+
+#panel { display: flex; flex-direction: column; min-width: 0; padding: 1.5rem clamp(1.5rem, 4vw, 4rem) 2rem }
+main { min-width: 0 }
+.desk main { display: flex; flex: 1; flex-direction: column }
+#status { margin-block: auto; padding-block: 2rem }
+#status h1 { display: flex; align-items: center; gap: .75rem; max-width: 18ch; font-size: clamp(2.25rem, 4vw, 3.5rem) }
+#codes { display: flex; flex-wrap: wrap; gap: .25rem 2rem; color: var(--green); font-size: clamp(3rem, 6vw, 5rem); line-height: 1.2 }
+#codes:empty { display: none }
+#sub { max-width: 34rem; margin-top: .75rem; font-size: 1.25rem }
+#link { margin-top: 1.75rem }
+.verified .check { display: block; color: var(--green) }
+
+.desk button, .desk a { display: inline-block; padding: .6rem 1.1rem; border: 1px solid var(--green); color: var(--green); background: none; text-decoration: none; line-height: 1.2 }
+.desk button:hover, .desk a:hover { background: var(--tint) }
+.desk .main { min-width: 7rem; color: #fff; background: var(--green) }
+.desk .main:hover { background: var(--deep) }
+
+details { padding-top: 1rem; border-top: 1px solid var(--line) }
+summary { width: fit-content; color: var(--green); cursor: pointer }
+details ul { display: grid; gap: .5rem; max-width: 42rem; margin-top: .75rem; padding-left: 1.25rem }
+#blocked { margin-bottom: 1rem; color: var(--urgent); font-weight: 600 }
+
+/* Once something arrives, the code steps aside and the photos take the page. */
+.items.desk { grid-template-columns: 15rem minmax(0, 1fr) }
+.items #pair { place-content: start center; gap: 1rem; padding: 1.5rem 1rem }
+.items .qr { padding: .9rem; position: sticky; top: 1.5rem }
+.items .qr svg { width: 11rem }
+.items #more { display: block; text-align: center }
+.items #status { margin: 0; padding-block: 1.25rem .5rem }
+.items #status > div { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem }
+.items #status h1, .items #codes { font-size: 1.5rem }
+.items #status h1 { gap: .5rem; max-width: none }
+.items #sub { margin: 0; font-size: 1.0625rem }
+.items #link { display: none }
+#list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr)); gap: 2rem 1.5rem; align-items: start }
+.items #keep { display: block; margin-bottom: 1.25rem }
+.items #list { margin-bottom: 2.5rem }
+.many .from { display: inline; color: var(--green) } /* says who sent what, once there is more than one phone */
+article > img { display: block; width: 100%; height: min(28rem, 62vh); object-fit: scale-down; background: var(--plate) }
+.name { padding: 1.5rem; font-size: 1.25rem; overflow-wrap: anywhere; background: var(--plate) }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem }
+.bar span { margin-left: auto }
+.bar .bad { flex-basis: 100%; margin: 0 }
+.bar .bad:empty { display: none }
+.doc { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; padding: 1rem 1.25rem; background: var(--plate) }
+.doc .name { flex: 1 1 14rem; padding: 0 }
+.doc .bar { margin: 0; gap: .5rem 1.25rem }
+
+.off #pair { background: var(--line) }
+.off .qr { opacity: .3 }
+.off #codes, .off .check, .off.items #more { display: none }
+
+@media (max-width: 760px) {
+  .desk, .items.desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 0 }
+  .qr svg { width: min(18rem, 70vw) }
+  .items .qr { position: static }
+}
+/* On a phone there is nothing to scan; the headline says to use a computer. */
+@media (max-width: 760px) and (pointer: coarse) { #pair, #link { display: none } }
+
+/* ---- the phone ---- */
+
+.hand { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh }
+.hand .top { padding: calc(.9rem + env(safe-area-inset-top)) 1.25rem .9rem; border: 0 }
+.hand .brand { font-size: 1.0625rem }
+#state { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem 1rem; padding: 1.1rem 1.25rem; background: var(--plate) }
+#state h1 { display: flex; align-items: center; gap: .5rem; font-size: 1.5rem }
+#state .code { font-size: 1.625rem }
+#state p:last-child { grid-column: 1 / -1 }
+.ok #state { color: #fff; background: var(--green) }
+.ok #state h1 { color: #fff }
+.ok .check { display: block }
+.unsafe #state { color: #fff; background: var(--urgent) }
+.unsafe #state h1 { color: #fff }
+.broken #ui, .unsafe #ui, .unsafe footer { display: none }
+
+#ui { flex: 1; width: 100%; max-width: 40rem; padding: 1.25rem }
+.pick { display: grid; gap: .75rem }
+.pick label, #send { display: grid; place-items: center; width: 100%; min-height: 3.5rem; padding: .25rem .5rem; border: 2px solid var(--green); font: 600 1.25rem/1.2 var(--font); color: var(--green); background: none; cursor: pointer; text-align: center }
+.pick label:first-child, #send { color: #fff; background: var(--green) }
+.pick label:first-child { min-height: 5rem; font-size: 1.5rem }
+.pick label { position: relative }
+.pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none } /* 1px, or it widens the page */
+.pick label:focus-within { outline: 3px solid var(--deep); outline-offset: 3px }
+/* Once something is picked, the pickers step back so the photos are on screen. */
+.picked .pick { grid-template-columns: 1.4fr 1fr }
+.picked .pick label { min-height: 2.75rem; font-size: 1rem; color: var(--green); background: none }
+.picked .note { display: none }
+.note { max-width: 44rem; margin-top: 1rem; font-size: .9375rem }
+
+#opts { margin-top: 1rem }
+#opts label { display: flex; align-items: center; gap: .6rem; min-height: 2.75rem }
+select { flex: 1; min-width: 0; padding: .55rem; border: 1px solid #000; border-radius: 0; font: inherit; color: inherit; background: var(--paper) }
+#gray { width: 1.4rem; height: 1.4rem; accent-color: var(--green) }
+
+#items { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 1rem .75rem; margin-top: 1rem; padding: 0; list-style: none }
+.file { grid-column: 1 / -1 }
+li img { display: block; width: 100%; height: 11rem; object-fit: contain; background: var(--plate) }
+li img:not([src]) { visibility: hidden }
+#items li:only-child img { height: 17rem }
+#items .name { padding: .9rem; font-size: 1.0625rem }
+#items .state { margin-top: .35rem; font-size: .9375rem }
+#items button { min-height: 2.75rem; margin-right: 1rem; padding: 0; border: 0; color: var(--green); background: none; text-decoration: underline; text-underline-offset: .2em }
+.bad { color: var(--urgent); font-weight: 600 }
+
+footer { position: sticky; bottom: 0; padding: .9rem 1.25rem calc(.9rem + env(safe-area-inset-bottom)); background: var(--paper); border-top: 1px solid var(--line) }
+#msg:not(:empty) + #send:not([hidden]) { margin-top: .6rem }
+#send:disabled { color: var(--ink); background: var(--line); border-color: var(--line); cursor: default }
+
+@media (prefers-reduced-motion: reduce) { ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important } }

@@ -1,369 +1,191 @@
 import { DurableObject } from "cloudflare:workers";
-import QRCode from "qrcode";
-import desktopPage from "./desktop.html";
-import phonePage from "./phone.html";
+import { roomFor, sealedSize, FILE_CHUNK, FILE_MAX, TAG } from "../public/crypto.js";
 
-const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
-const FILE_CHUNK_BYTES = 8 * 1024 * 1024;
-const MAX_FILE_BYTES = 5 * 1024 * 1024 * 1024;
-const FILE_TTL_MS = 24 * 60 * 60 * 1000;
+// Everything that passes through here was sealed by the sender's browser. The
+// server holds no keys: it moves and stores bytes it cannot read.
 
-// The computer and phone show the same color, so a phone tab left over from an
-// earlier session is easy to spot. All of these carry white text at 4.5:1 or better.
-const PAIR_COLORS = ["0b57c2", "00706a", "8a2c82", "9c4a00", "3b6e12"];
+const MAX_MESSAGE = 3 * 1024 * 1024;
+const PIECE = FILE_CHUNK + TAG;
+const ANSWER_MS = 30 * 1000;
+const RETRY_MS = 10 * 60 * 1000;
+const LOCAL = ["localhost", "127.0.0.1"];
 
-const NO_STORE_HEADERS = {
-  "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-  "Pragma": "no-cache",
-  "Expires": "0",
-  "X-Content-Type-Options": "nosniff"
-};
+const text = (body, status) => new Response(body, { status });
 
-function html(body) {
-  return new Response(body, {
-    headers: {
-      ...NO_STORE_HEADERS,
-      "Content-Type": "text/html; charset=utf-8"
-    }
-  });
-}
-
-function fill(page, values) {
-  return page.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]);
-}
-
-function pairColor(room) {
-  let sum = 0;
-  for (const c of room) sum += c.charCodeAt(0);
-  return PAIR_COLORS[sum % PAIR_COLORS.length];
-}
-
-function text(body, status = 200) {
-  return new Response(body, {
-    status,
-    headers: {
-      ...NO_STORE_HEADERS,
-      "Content-Type": "text/plain; charset=utf-8"
-    }
-  });
-}
-
-function roomStub(env, roomId) {
-  const id = env.ROOMS.idFromName(roomId);
-  return env.ROOMS.get(id);
-}
-
-function safeRoomId(value) {
-  return /^[a-zA-Z0-9_-]{8,80}$/.test(value);
+function secured(response, url) {
+  if (response.status === 101) return response;
+  const out = new Response(response.body, response);
+  const socket = (url.protocol === "https:" ? "wss://" : "ws://") + url.host; // older Safari needs it spelled out
+  for (const [name, value] of Object.entries({
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; "
+      + `connect-src 'self' ${socket}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "Cross-Origin-Opener-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Permissions-Policy": "geolocation=(), microphone=()",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Cache-Control": "no-store"
+  })) out.headers.set(name, value);
+  return out;
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    const path = url.pathname;
-
-    if (path === "/") {
-      const room = crypto.randomUUID();
-      return Response.redirect(`${url.origin}/d/${room}`, 302);
+    if (url.protocol === "http:" && !LOCAL.includes(url.hostname)) {
+      url.protocol = "https:";
+      return Response.redirect(url.href, 301);
     }
-
-    const desktopMatch = path.match(/^\/d\/([^/]+)$/);
-    if (desktopMatch && request.method === "GET") {
-      const room = desktopMatch[1];
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-
-      // Shorter link and lighter error correction make a coarser QR code, which scans faster.
-      const token = crypto.randomUUID().replaceAll("-", "");
-      const phoneUrl = `${url.origin}/u/${room}?token=${encodeURIComponent(token)}`;
-      const qrSvg = await QRCode.toString(phoneUrl, {
-        type: "svg",
-        margin: 1,
-        errorCorrectionLevel: "L"
-      });
-
-      return html(fill(desktopPage, { COLOR: pairColor(room), QR: qrSvg, TOKEN: token }));
-    }
-
-    const phoneMatch = path.match(/^\/u\/([^/]+)$/);
-    if (phoneMatch && request.method === "GET") {
-      const room = phoneMatch[1];
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-      return html(fill(phonePage, { COLOR: pairColor(room) }));
-    }
-
-    const helloMatch = path.match(/^\/u\/([^/]+)\/hello$/);
-    if (helloMatch && request.method === "POST") {
-      const room = helloMatch[1];
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-      return roomStub(env, room).fetch("https://relay.local/hello" + url.search);
-    }
-
-    const fileApiMatch = path.match(/^\/api\/files\/([^/]+)\/(start|part|complete)$/);
-    if (fileApiMatch) {
-      const [, room, action] = fileApiMatch;
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-      const stub = roomStub(env, room);
-      const relayUrl = new URL(`https://relay.local/files/${action}${url.search}`);
-      relayUrl.searchParams.set("room", room);
-      return stub.fetch(new Request(relayUrl, request));
-    }
-
-    const downloadMatch = path.match(/^\/files\/([^/]+)\/([^/]+)$/);
-    if (downloadMatch && request.method === "GET") {
-      const [, room, transferId] = downloadMatch;
-      if (!safeRoomId(room) || !safeRoomId(transferId)) return text("Bad file id", 400);
-      const auth = await roomStub(env, room).fetch(
-        `https://relay.local/files/authorize?token=${encodeURIComponent(url.searchParams.get("token") || "")}&id=${encodeURIComponent(transferId)}`
-      );
-      if (!auth.ok) return auth;
-      const { key, filename, mime } = await auth.json();
-      const object = await env.FILES.get(key);
-      if (!object) return text("File expired or not found", 404);
-      const headers = new Headers();
-      object.writeHttpMetadata(headers);
-      headers.set("Content-Type", mime || "application/octet-stream");
-      headers.set("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
-      headers.set("Content-Length", String(object.size));
-      headers.set("Cache-Control", "private, no-store");
-      return new Response(object.body, { headers });
-    }
-
-    if (phoneMatch && request.method === "POST") {
-      const room = phoneMatch[1];
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-
-      const len = Number(request.headers.get("content-length") || "0");
-      if (len && len > MAX_UPLOAD_BYTES) return text("Image too large", 413);
-
-      const stub = roomStub(env, room);
-      return stub.fetch(new Request("https://relay.local/upload" + url.search, request));
-    }
-
-    const wsMatch = path.match(/^\/r\/([^/]+)\/ws$/);
-    if (wsMatch) {
-      const room = wsMatch[1];
-      if (!safeRoomId(room)) return text("Bad room id", 400);
-
-      const upgrade = request.headers.get("Upgrade");
-      if (upgrade !== "websocket") return text("Expected WebSocket", 426);
-
-      const stub = roomStub(env, room);
-      return stub.fetch(new Request("https://relay.local/ws" + url.search, request));
-    }
-
-    return text("Not found", 404);
+    return secured(await route(request, env, url), url);
   }
 };
 
-export class RelayRoom extends DurableObject {
-  constructor(ctx, env) {
-    super(ctx, env);
-    this.ctx = ctx;
-    this.env = env;
-    this.desktop = null;
-    this.token = null;
+async function route(request, env, url) {
+  const page = name => env.ASSETS.fetch(new URL(name, url));
+
+  // Only these exact addresses reach a room, so nothing can slip past the checks below.
+  const api = url.pathname.match(/^\/api\/([\w-]{16})\/(ws|send|files(?:\/[0-9a-f-]{36}(?:\/\d{1,4})?)?)$/);
+  if (!api) {
+    if (request.method !== "GET") return text("Not found", 404);
+    if (url.pathname === "/") return page("/desktop.html");
+    if (/^\/u\/[\w-]{16}$/.test(url.pathname)) return page("/phone.html");
+    if (url.pathname.startsWith("/d/")) return Response.redirect(url.origin + "/", 302); // bookmarks from before
+    return env.ASSETS.fetch(request);
   }
+
+  const [, room, rest] = api;
+  const owns = async secret => await roomFor(secret || "") === room;
+  const relay = () => env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(request);
+
+  // Only the computer that made the room knows the secret behind its name.
+  if (rest === "ws") {
+    if (request.headers.get("Upgrade") !== "websocket") return text("Expected WebSocket", 426);
+    const [, secret] = (request.headers.get("Sec-WebSocket-Protocol") || "").split(/\s*,\s*/);
+    return await owns(secret) ? relay() : text("Not your room", 403);
+  }
+
+  const file = rest.match(/^files\/([0-9a-f-]{36})$/);
+  if (file && request.method === "GET") {
+    if (!await owns((request.headers.get("Authorization") || "").replace(/^Bearer /, ""))) return text("Not your room", 403);
+    const object = await env.FILES.get(`${room}/${file[1]}`);
+    if (!object) return text("File expired or not found", 404);
+    return new Response(object.body, { headers: { "Content-Type": "application/octet-stream", "Content-Length": String(object.size) } });
+  }
+
+  return relay();
+}
+
+export class RelayRoom extends DurableObject {
+  computer = null;
+  waiting = new Map();
+  count = 0;
 
   async fetch(request) {
-    const url = new URL(request.url);
-
-    if (url.pathname === "/ws") {
-      return this.handleDesktopSocket(request, url);
+    const [, , room, action, id, part] = new URL(request.url).pathname.split("/");
+    if (action === "ws") return this.connect();
+    if (action === "send" && request.method === "POST") return this.send(request);
+    if (action === "files") {
+      if (!this.computer) return text("No computer connected", 409);
+      if (!id && request.method === "POST") return this.startFile(request, room);
+      const upload = await this.ctx.storage.get(`upload:${id}`);
+      if (!upload) {
+        const finished = !part && await this.ctx.storage.get(`file:${id}`); // a repeat after a lost answer
+        return finished ? text("Stored") : text("Upload not found", 404);
+      }
+      if (part && request.method === "PUT") return this.storePiece(request, upload, Number(part));
+      if (!part && request.method === "POST") return this.finishFile(request, upload, id);
     }
-
-    if (url.pathname === "/hello") {
-      if (!this.authorized(url)) return text("Desktop session not connected or token invalid", 403);
-      this.desktop.send(JSON.stringify({ type: "phone" }));
-      return text("Connected");
-    }
-
-    if (url.pathname === "/upload") {
-      return this.handleUpload(request, url);
-    }
-
-    if (url.pathname.startsWith("/files/")) {
-      return this.handleFileRequest(request, url);
-    }
-
     return text("Not found", 404);
   }
 
-  handleDesktopSocket(request, url) {
-    const token = url.searchParams.get("token") || "";
-    if (request.headers.get("Upgrade") !== "websocket") {
-      return text("Expected WebSocket", 426);
-    }
-    if (!token) return text("Missing token", 403);
+  /* ---- messages: each goes to the computer, and its answer goes back ---- */
 
-    const pair = new WebSocketPair();
-    const [client, server] = Object.values(pair);
-
+  connect() {
+    const [client, server] = Object.values(new WebSocketPair());
+    server.binaryType = "arraybuffer";
     server.accept();
+    try { this.computer?.close(4001, "Replaced by a newer connection"); } catch {}
+    this.computer = server;
 
-    if (this.desktop) {
-      try {
-        this.desktop.close(4001, "Replaced by new desktop session");
-      } catch {}
-    }
-
-    this.desktop = server;
-    this.token = token;
-
-    server.addEventListener("close", () => {
-      if (this.desktop === server) {
-        this.desktop = null;
-        this.token = null;
-      }
+    const left = () => {
+      if (this.computer === server) this.computer = null;
+      for (const wait of this.waiting.values()) if (wait.computer === server) wait.done(text("The computer disconnected", 409));
+    };
+    server.addEventListener("close", left);
+    server.addEventListener("error", left);
+    server.addEventListener("message", ({ data }) => {
+      if (typeof data === "string" || data.byteLength < 4) return; // keep-alive
+      this.waiting.get(new DataView(data).getUint32(0))?.done(new Response(data.slice(4)));
     });
+    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": "relay" } });
+  }
 
-    server.addEventListener("error", () => {
-      if (this.desktop === server) {
-        this.desktop = null;
-        this.token = null;
-      }
-    });
+  async send(request) {
+    if (!this.computer) return text("No computer connected", 409);
+    if (Number(request.headers.get("Content-Length")) > MAX_MESSAGE) return text("Message too large", 413);
+    const body = new Uint8Array(await request.arrayBuffer());
+    if (body.length > MAX_MESSAGE) return text("Message too large", 413);
 
-    server.send(JSON.stringify({ type: "ready" }));
+    const { computer } = this;
+    if (!computer) return text("The computer disconnected", 409);
+    const number = this.count = (this.count + 1) >>> 0;
+    const frame = new Uint8Array(4 + body.length);
+    new DataView(frame.buffer).setUint32(0, number);
+    frame.set(body, 4);
 
-    return new Response(null, {
-      status: 101,
-      webSocket: client
+    return new Promise(resolve => {
+      const done = response => { clearTimeout(timer); this.waiting.delete(number); resolve(response); };
+      const timer = setTimeout(() => done(text("The computer did not answer", 504)), ANSWER_MS);
+      this.waiting.set(number, { computer, done });
+      try { computer.send(frame); } catch { done(text("The computer disconnected", 409)); }
     });
   }
 
-  async handleUpload(request, url) {
-    const token = url.searchParams.get("token") || "";
-    if (!this.desktop || !this.token || token !== this.token) {
-      return text("Desktop session not connected or token invalid", 403);
-    }
+  /* ---- files: sealed pieces in R2, for a day at most ---- */
 
-    const contentType = request.headers.get("content-type") || "";
-    if (!contentType.toLowerCase().includes("image/jpeg")) {
-      return text("Only image/jpeg accepted", 415);
-    }
-
-    const len = Number(request.headers.get("content-length") || "0");
-    if (len && len > MAX_UPLOAD_BYTES) return text("Image too large", 413);
-
-    const buffer = await request.arrayBuffer();
-    if (buffer.byteLength > MAX_UPLOAD_BYTES) return text("Image too large", 413);
-    if (buffer.byteLength < 500) return text("Image too small", 400);
-
-    const filename =
-      request.headers.get("x-filename") ||
-      `photo-${new Date().toISOString().replace(/[:.]/g, "-")}.jpg`;
-
-    try {
-      this.desktop.send(JSON.stringify({
-        type: "image-meta",
-        filename,
-        mime: "image/jpeg",
-        size: buffer.byteLength,
-        ts: Date.now()
-      }));
-
-      this.desktop.send(buffer);
-    } catch {
-      this.desktop = null;
-      this.token = null;
-      return text("Desktop session disconnected", 409);
-    }
-
-    return text("Relayed");
+  async startFile(request, room) {
+    const { size } = await request.json().catch(() => null) || {};
+    if (size === undefined) return text("Missing size", 400);
+    if (!Number.isSafeInteger(size) || size < 1 || size > sealedSize(FILE_MAX)) return text("Unsupported file size", 413);
+    const id = crypto.randomUUID();
+    const key = `${room}/${id}`;
+    const { uploadId } = await this.env.FILES.createMultipartUpload(key);
+    const expiresAt = Date.now() + Number(this.env.FILE_HOURS || 24) * 60 * 60 * 1000;
+    await this.ctx.storage.put(`upload:${id}`, { key, uploadId, pieces: Math.ceil(size / PIECE), expiresAt });
+    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(expiresAt);
+    return Response.json({ id });
   }
 
-  authorized(url) {
-    const token = url.searchParams.get("token") || "";
-    return Boolean(this.desktop && this.token && token === this.token);
+  async storePiece(request, { key, uploadId, pieces }, number) {
+    if (!(Number.isInteger(number) && number >= 1 && number <= pieces)) return text("Bad piece number", 400);
+    if (Number(request.headers.get("Content-Length")) > PIECE) return text("Piece too large", 413);
+    const { partNumber, etag } = await this.env.FILES.resumeMultipartUpload(key, uploadId).uploadPart(number, request.body);
+    return Response.json({ partNumber, etag });
   }
 
-  async handleFileRequest(request, url) {
-    if (!this.authorized(url)) return text("Desktop session not connected or token invalid", 403);
-
-    const transferId = url.searchParams.get("id") || "";
-    if (url.pathname === "/files/authorize" && request.method === "GET") {
-      if (!safeRoomId(transferId)) return text("Bad file id", 400);
-      const file = await this.ctx.storage.get(`file:${transferId}`);
-      if (!file || file.expiresAt <= Date.now()) return text("File expired or not found", 404);
-      return Response.json(file);
-    }
-
-    if (url.pathname === "/files/start" && request.method === "POST") {
-      const { filename, mime, size } = await request.json();
-      if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE_BYTES) {
-        return text("Invalid or unsupported file size", 413);
-      }
-      const safeName = sanitizeFilename(filename);
-      const transferId = crypto.randomUUID();
-      const key = `${url.searchParams.get("room") || "room"}/${transferId}/${safeName}`;
-      const upload = await this.env.FILES.createMultipartUpload(key, {
-        httpMetadata: { contentType: mime || "application/octet-stream" },
-        customMetadata: { filename: safeName, transferId }
-      });
-      await this.ctx.storage.put(`upload:${transferId}`, {
-        key, uploadId: upload.uploadId, filename: safeName,
-        mime: mime || "application/octet-stream", size
-      });
-      return Response.json({ transferId, chunkSize: FILE_CHUNK_BYTES });
-    }
-
-    if (!safeRoomId(transferId)) return text("Bad file id", 400);
-    const info = await this.ctx.storage.get(`upload:${transferId}`);
-    if (!info) return text("Upload not found", 404);
-
-    if (url.pathname === "/files/part" && request.method === "PUT") {
-      const partNumber = Number(url.searchParams.get("part"));
-      if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000) {
-        return text("Bad part number", 400);
-      }
-      const length = Number(request.headers.get("content-length") || "0");
-      if (length > FILE_CHUNK_BYTES) return text("Chunk too large", 413);
-      const upload = this.env.FILES.resumeMultipartUpload(info.key, info.uploadId);
-      const part = await upload.uploadPart(partNumber, request.body);
-      return Response.json({ partNumber: part.partNumber, etag: part.etag });
-    }
-
-    if (url.pathname === "/files/complete" && request.method === "POST") {
-      const { parts } = await request.json();
-      if (!Array.isArray(parts) || !parts.length) return text("No upload parts", 400);
-      const upload = this.env.FILES.resumeMultipartUpload(info.key, info.uploadId);
-      await upload.complete(parts);
-      const expiresAt = Date.now() + FILE_TTL_MS;
-      await this.ctx.storage.put(`file:${transferId}`, { ...info, expiresAt });
-      await this.ctx.storage.delete(`upload:${transferId}`);
-      const currentAlarm = await this.ctx.storage.getAlarm();
-      if (currentAlarm === null || currentAlarm > expiresAt) await this.ctx.storage.setAlarm(expiresAt);
-      this.desktop.send(JSON.stringify({
-        type: "file-ready", id: transferId, filename: info.filename,
-        mime: info.mime, size: info.size
-      }));
-      return text("Stored");
-    }
-
-    return text("Not found", 404);
+  async finishFile(request, { key, uploadId, expiresAt }, id) {
+    const { parts } = await request.json().catch(() => null) || {};
+    if (!Array.isArray(parts) || !parts.length) return text("No pieces", 400);
+    try { await this.env.FILES.resumeMultipartUpload(key, uploadId).complete(parts); }
+    catch { return text("The file did not arrive whole", 400); }
+    await this.ctx.storage.put(`file:${id}`, { key, expiresAt });
+    await this.ctx.storage.delete(`upload:${id}`);
+    return text("Stored");
   }
 
   async alarm() {
     const now = Date.now();
-    const files = await this.ctx.storage.list({ prefix: "file:" });
-    let nextAlarm = null;
-    for (const [storageKey, file] of files) {
-      if (file.expiresAt <= now) {
-        await this.env.FILES.delete(file.key);
-        await this.ctx.storage.delete(storageKey);
-      } else if (nextAlarm === null || file.expiresAt < nextAlarm) {
-        nextAlarm = file.expiresAt;
-      }
+    let next = Infinity;
+    for (const [name, { key, uploadId, expiresAt }] of await this.ctx.storage.list()) {
+      if (expiresAt > now) { next = Math.min(next, expiresAt); continue; }
+      try {
+        if (name.startsWith("file:")) await this.env.FILES.delete(key);
+        else await this.env.FILES.resumeMultipartUpload(key, uploadId).abort();
+        await this.ctx.storage.delete(name);
+      } catch { next = Math.min(next, now + RETRY_MS); }
     }
-    if (nextAlarm !== null) await this.ctx.storage.setAlarm(nextAlarm);
+    if (next < Infinity) await this.ctx.storage.setAlarm(next);
   }
-}
-
-function sanitizeFilename(value) {
-  const filename = String(value || "file")
-    .replace(/[\\/\u0000-\u001f\u007f]+/g, "-")
-    .replace(/^\.+/, "")
-    .trim()
-    .slice(0, 180);
-  return filename || "file";
 }

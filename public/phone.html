@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Send to your computer</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/phone.js"></script>
+</head>
+<body class="hand">
+<header>
+  <div class="top">
+    <p class="brand">Photo Relay</p>
+    <p class="lock"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4"/></svg>End-to-end encrypted</p>
+  </div>
+  <div id="state" role="status">
+    <h1><svg class="check" viewBox="3 3 18 18" aria-hidden="true"><path d="M4 13l5 5L20 6"/></svg><span id="head">Checking the connection…</span></h1>
+    <p id="code" class="code"></p>
+    <p id="sub">&nbsp;</p>
+  </div>
+</header>
+
+<main id="ui">
+  <div class="pick">
+    <label>Take or choose photos<input type="file" id="photos" accept="image/*" multiple></label>
+    <label>Choose files<input type="file" id="files" multiple></label>
+  </div>
+  <p class="note">Everything is encrypted on this phone before it leaves. Photos are shrunk to fit, lose their location data and are never stored. Files go exactly as they are and are deleted within 24 hours.</p>
+
+  <div id="opts" hidden>
+    <label>Size
+      <select id="size">
+        <option value="nano">Nano: 360 px, 20 KB</option>
+        <option value="tiny" selected>Tiny: 480 px, 40 KB (for Cerner)</option>
+        <option value="xsmall">X-Small: 640 px, 90 KB</option>
+        <option value="small">Small: 1024 px, 200 KB</option>
+        <option value="medium">Medium: 1800 px, 750 KB</option>
+        <option value="large">Large: 2400 px, 2 MB</option>
+        <option value="original">Original: full size, 2.8 MB</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="gray">Black and white</label>
+  </div>
+  <ul id="items"></ul>
+</main>
+
+<footer id="foot" hidden><p id="msg" role="status"></p><button id="send"></button></footer>
+
+<template id="item"><li><div class="state"></div><button class="turn">Rotate</button><button class="drop">Remove</button></li></template>
+</body>
+</html>
