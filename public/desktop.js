@@ -2,7 +2,7 @@ import { createComputer, fileCipher, sealedSize, FILE_CHUNK, TAG } from "./crypt
 import { encode as qrCode } from "./qr.js";
 
 const $ = id => document.getElementById(id);
-const narrowTouch = matchMedia("(max-width: 820px) and (pointer: coarse)").matches;
+const narrowTouch = matchMedia("(max-width: 760px) and (pointer: coarse)").matches;
 
 const SAY = {
   scan: narrowTouch
@@ -15,7 +15,8 @@ const SAY = {
 };
 
 let computer, count = 0, retry = 1000;
-const codes = [], seen = new Set();
+const codes = [], seen = new Map(), unsaved = new Set();
+const pause = ms => new Promise(ok => setTimeout(ok, ms));
 
 function show(problem) {
   const verified = codes.length > 0;
@@ -25,6 +26,7 @@ function show(problem) {
   document.body.classList.toggle("insecure", problem === "insecure");
   document.body.classList.toggle("phone", verified);
   document.body.classList.toggle("verified", verified);
+  document.body.classList.toggle("many", codes.length > 1);
 }
 
 /* ---- the link to phones ---- */
@@ -52,9 +54,8 @@ function connect() {
     const answer = await receive(new Uint8Array(data, 4));
     if (ws.readyState === 1) ws.send(new Blob([data.slice(0, 4), answer]));
   };
-  ws.onclose = ({ code }) => {
+  ws.onclose = () => {
     clearInterval(ping);
-    if (code === 4001) return; // this page already has a newer connection
     show("lost");
     setTimeout(connect, retry);
     retry = Math.min(retry * 2, 15000);
@@ -62,20 +63,20 @@ function connect() {
 }
 
 // The answer is sealed too, and names the message, so the phone knows that this
-// computer opened it. Anything that can't be opened gets an empty answer.
+// computer opened it. Anything that can't be opened gets an empty answer. A file
+// takes longer: the phone asks again until it hears "opened" or "failed".
 async function receive(bytes) {
   try {
     const { code, meta, body, reply } = await computer.accept(bytes);
-    const answer = await reply({ got: meta.id });
     if (!codes.includes(code)) codes.unshift(code);
     if (!seen.has(meta.id)) {
-      seen.add(meta.id);
-      if (meta.type === "photo") addPhoto(new Blob([body], { type: "image/jpeg" }), meta.name);
-      if (meta.type === "file") addFile(meta);
+      if (meta.type === "photo") addPhoto(new Blob([body], { type: "image/jpeg" }), meta.name, code);
+      seen.set(meta.id, meta.type === "file" ? addFile(meta, code) : null);
     }
     $("blocked").hidden = true;
     show();
-    return answer;
+    const file = await Promise.race([seen.get(meta.id), pause(15000).then(() => "opening")]);
+    return await reply({ got: meta.id, file });
   } catch {
     $("blocked").hidden = false;
     return new Uint8Array();
@@ -84,8 +85,9 @@ async function receive(bytes) {
 
 /* ---- what has arrived ---- */
 
-function add(id) {
+function add(id, code) {
   const card = $(id).content.firstElementChild.cloneNode(true);
+  card.querySelector(".from").textContent = code;
   $("list").prepend(card);
   document.title = ++count + " received";
   const reveal = () => { document.body.classList.add("items"); show(); };
@@ -94,9 +96,10 @@ function add(id) {
   return sel => card.querySelector(sel);
 }
 
-function addPhoto(original, name) {
-  const el = add("photo");
+function addPhoto(original, name, code) {
+  const el = add("photo", code);
   let blob = original, turns = 0;
+  unsaved.add(el);
 
   function draw() {
     URL.revokeObjectURL(el("a").href);
@@ -115,38 +118,49 @@ function addPhoto(original, name) {
     let said = "Copied";
     try {
       await navigator.clipboard.write([new ClipboardItem({ "image/png": encode(blob, 0, "image/png") })]);
+      unsaved.delete(el);
     } catch { said = "Right-click the photo to copy"; }
     el(".copy").textContent = said;
     setTimeout(() => el(".copy").textContent = "Copy", 2500);
   };
+  el("a").onclick = () => unsaved.delete(el);
 }
 
-function addFile(file) {
-  const el = add("file");
-  const button = el(".get");
-  let link;
+// Opens the file right away. Resolves to "opened" or "failed" for the phone.
+async function addFile(file, code) {
+  const el = add("file", code);
   el(".name").textContent = file.name;
-  el("span").textContent = size(file.size);
-  button.onclick = async () => {
-    button.disabled = true;
-    el(".bad").textContent = "";
-    try {
-      link ||= Object.assign(document.createElement("a"), {
-        href: URL.createObjectURL(await openFile(file, part => button.textContent = `Opening… ${Math.round(part * 100)}%`)),
-        download: file.name
-      });
-      link.click();
-    } catch (err) { el(".bad").textContent = err.message; }
-    button.textContent = "Download";
-    button.disabled = false;
-  };
+  el("span").textContent = "Opening…";
+  try {
+    const href = URL.createObjectURL(await openFile(file, part => el("span").textContent = `Opening… ${Math.round(part * 100)}%`));
+    el("span").textContent = size(file.size);
+    el(".get").hidden = false;
+    el(".get").onclick = () => {
+      Object.assign(document.createElement("a"), { href, download: file.name }).click();
+      unsaved.delete(el);
+    };
+    unsaved.add(el);
+    return "opened";
+  } catch {
+    el("span").textContent = "";
+    el(".bad").textContent = "This file did not arrive intact, so it was not opened. Send it again from your phone.";
+    return "failed";
+  }
 }
 
 // Files are fetched still sealed and opened here, one piece at a time.
-async function openFile({ file, key, size }, progress) {
-  const r = await fetch(`/api/${computer.room}/files/${file}`, { headers: { Authorization: "Bearer " + computer.secret } })
-    .catch(() => { throw Error("No connection. Check the network, then try again."); });
-  if (!r.ok) throw Error(r.status === 404 ? "This file has expired. Send it again from your phone." : "The server refused this download.");
+async function openFile(file, progress, tries = 3) {
+  try { return await openOnce(file, progress); }
+  catch (err) {
+    if (tries === 1) throw err;
+    await pause(1000);
+    return openFile(file, progress, tries - 1);
+  }
+}
+
+async function openOnce({ file, key, size }, progress) {
+  const r = await fetch(`/api/${computer.room}/files/${file}`, { headers: { Authorization: "Bearer " + computer.secret } });
+  if (!r.ok) throw Error(r.status);
 
   const cipher = await fileCipher(key);
   const pieces = Math.ceil(size / FILE_CHUNK);
@@ -172,10 +186,7 @@ async function openFile({ file, key, size }, progress) {
       }
     }
     if (opened.length !== pieces) throw Error("too short");
-  } catch {
-    reader.cancel().catch(() => {});
-    throw Error("This file did not arrive intact, so it was not opened. Try again, or send it again.");
-  }
+  } finally { reader.cancel().catch(() => {}); }
   return new Blob(opened, { type: "application/octet-stream" });
 }
 
@@ -194,6 +205,9 @@ function size(n) {
   const i = n < 1e6 ? 0 : n < 1e9 ? 1 : 2;
   return (n / 1024 ** (i + 1)).toFixed(i) + [" KB", " MB", " GB"][i];
 }
+
+// Asks before closing while something has been neither copied nor downloaded.
+addEventListener("beforeunload", e => { if (unsaved.size) e.preventDefault(); });
 
 /* ---- start ---- */
 

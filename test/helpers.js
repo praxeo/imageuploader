@@ -20,7 +20,7 @@ export async function startWorker(port, ...flags) {
     await rm(store, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   const url = `http://localhost:${port}`;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 60 && child.exitCode === null; i++) {
     if (await fetch(url, { signal: AbortSignal.timeout(2000) }).then(() => true, () => false)) return { url, store, stop };
     await new Promise(ok => setTimeout(ok, 500));
   }

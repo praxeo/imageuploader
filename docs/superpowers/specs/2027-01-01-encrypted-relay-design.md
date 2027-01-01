@@ -56,8 +56,12 @@ decrypts and names the message it sent. Repeats are acknowledged, not added.
 **Files.** Each file gets its own key, sent inside an encrypted message. It is
 encrypted in 8 MiB pieces that cannot be reordered, dropped or cut short. R2
 holds only those pieces, for at most 24 hours, unfinished uploads included.
-Files are decrypted in the browser, so the size limit is whatever testing
-supports.
+The computer fetches and opens a file as soon as it arrives, and the phone says
+"Sent" only after that. Files are decrypted in the browser, so the size limit is
+what testing supports: 1 GB.
+
+**Losing work.** Nothing is kept once the computer's page closes. The page says
+so, and the browser asks first while anything is neither copied nor downloaded.
 
 **Pages.** Static files with no inline script, under a strict content security
 policy. No third-party requests.

@@ -3,6 +3,7 @@ import { createPhone, fileCipher, newFileKey, sealedSize, FILE_CHUNK, FILE_MAX }
 const $ = id => document.getElementById(id);
 const api = "/api/" + location.pathname.split("/")[2];
 const NOT_LINKED = "Your computer isn’t connected. Open the page there and scan its code again.";
+const NO_ANSWER = "Your computer isn’t answering. Wake it up, then try again.";
 const OFFLINE = "No connection. Check your signal, then try again.";
 const UNSAFE = "Sending is blocked. Scan the code on your computer again.";
 
@@ -40,12 +41,14 @@ function show(next) {
 
 async function call(path, init, tries = 3) {
   for (let attempt = 1; ; attempt++) {
-    const r = await fetch(api + path, init).catch(() => { throw Error(OFFLINE); });
-    if (r.ok) return r;
-    // The computer reconnects by itself after a dropout, so give it a moment.
-    if (attempt >= tries || !(r.status === 409 || r.status > 499)) {
-      if (r.status === 409) show("gone");
-      throw Error(r.status === 409 ? NOT_LINKED : await r.text());
+    const r = await fetch(api + path, init).catch(() => null);
+    if (r?.ok) return r;
+    if (r?.status === 504) { show("gone"); throw Error(NO_ANSWER); } // it has already waited
+    // The signal may come back, and the computer reconnects by itself, so give them a moment.
+    // Repeats are safe: the bytes are the same, and the computer ignores what it already has.
+    if (attempt >= tries || !(!r || r.status === 409 || r.status > 499)) {
+      if (r?.status === 409) show("gone");
+      throw Error(!r ? OFFLINE : r.status === 409 ? NOT_LINKED : await r.text());
     }
     await new Promise(ok => setTimeout(ok, attempt * 1000));
   }
@@ -59,6 +62,7 @@ async function deliver(meta, body, tries) {
   const answer = await phone.open(new Uint8Array(bytes)).catch(() => null);
   if (answer?.got !== meta.id) { show("unsafe"); throw Error(UNSAFE); }
   show("ok");
+  return answer;
 }
 
 const greet = tries => deliver({ id: crypto.randomUUID(), type: "hello" }, undefined, tries);
@@ -186,7 +190,17 @@ async function sendFile(it) {
     render();
   }
   await call(`/files/${id}`, { method: "POST", body: JSON.stringify({ parts }) });
-  await deliver({ id: it.id, type: "file", file: id, key, name: file.name, size: file.size });
+
+  // Not sent until the computer has fetched and opened it; until then, keep asking.
+  for (let result; result !== "opened";) {
+    it.checking = true;
+    render();
+    result = (await deliver({ id: it.id, type: "file", file: id, key, name: file.name, size: file.size })).file;
+    if (result === "failed") {
+      it.id = crypto.randomUUID();
+      throw Error(file.name + " did not arrive intact. Try again.");
+    }
+  }
 }
 
 $("send").onclick = async () => {
@@ -198,6 +212,7 @@ $("send").onclick = async () => {
     for (const it of waiting()) {
       it.sending = true;
       it.done = 0;
+      it.checking = false;
       render();
       try { await (it.photo ? sendPhoto(it) : sendFile(it)); it.sent = true; }
       finally { it.sending = false; }
@@ -223,7 +238,7 @@ function render() {
   for (const it of items) {
     const line = it.li.querySelector(".state");
     line.classList.toggle("bad", Boolean(it.error));
-    line.textContent = it.error || (it.sent ? "Sent" : it.sending ? "Sending…" + (it.done ? " " + Math.round(it.done * 100) + "%" : "")
+    line.textContent = it.error || (it.sent ? "Sent" : it.checking && it.sending ? "Opening on your computer…" : it.sending ? "Sending…" + (it.done ? " " + Math.round(it.done * 100) + "%" : "")
       : it.photo ? it.blob ? size(it.blob.size) : "Shrinking…" : size(it.file.size));
     for (const b of it.li.querySelectorAll("button")) b.hidden = Boolean(it.sent || (it.error && b.className === "turn"));
   }

@@ -33,6 +33,25 @@ test("only the holder of the secret can connect as the computer", async () => {
   ws.close();
 });
 
+test("no other spelling of the address gets around the ownership check", async () => {
+  const { room, secret } = await createComputer();
+  const ws = await connect(room, secret);
+  let evicted = false;
+  ws.onclose = () => evicted = true;
+  for (const path of ["ws/", "ws/x", "ws//", "//ws", "ws%2f", "send/../ws/", "files/../ws/", "WS"]) {
+    const taken = await new Promise(done => {
+      const other = new WebSocket(`${api(room).replace("http", "ws")}/${path}`);
+      other.onopen = () => done(true);
+      other.onerror = () => done(false);
+    });
+    assert.equal(taken, false, path);
+    await fetch(`${api(room)}/${path}`);
+  }
+  assert.equal((await send(room, "still here")).status, 200);
+  assert.equal(evicted, false);
+  ws.close();
+});
+
 test("a message reaches the computer unchanged and its answer comes back unchanged", async () => {
   const { room, secret } = await createComputer();
   let seen;
@@ -83,7 +102,9 @@ test("stored files come back whole, and only to the holder of the secret", async
   for (const [i, piece] of [data.subarray(0, FILE_CHUNK + TAG), data.subarray(FILE_CHUNK + TAG)].entries()) {
     parts.push(await (await fetch(`${api(room)}/files/${id}/${i + 1}`, { method: "PUT", body: piece })).json());
   }
-  assert.equal((await fetch(`${api(room)}/files/${id}`, { method: "POST", body: JSON.stringify({ parts }) })).status, 200);
+  const finish = () => fetch(`${api(room)}/files/${id}`, { method: "POST", body: JSON.stringify({ parts }) });
+  assert.equal((await finish()).status, 200);
+  assert.equal((await finish()).status, 200, "a repeat after a lost answer is not an error");
 
   assert.equal((await fetch(`${api(room)}/files/${id}`)).status, 403);
   assert.equal((await fetch(`${api(room)}/files/${id}`, asOwner("wrong"))).status, 403);

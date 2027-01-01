@@ -30,6 +30,7 @@
       <button id="link" hidden>Copy link instead</button>
     </div>
     <p id="blocked" role="alert" hidden>Something arrived that this page could not verify, so it was blocked. If you were sending, scan the code again.</p>
+    <p id="keep">Everything here is gone when you close or reload this page, so save what you need.</p>
     <div id="list"></div>
   </main>
 
@@ -39,13 +40,12 @@
       <li>Your phone encrypts everything before sending it. The key that opens it stays in this tab.</li>
       <li>The server in between (Cloudflare) can’t open photos, files or their names. It can see sizes, times and IP addresses.</li>
       <li>Photos are never stored on the server. Encrypted files are deleted within 24 hours.</li>
-      <li>Closing or reloading this tab throws the key away, so save what you need first.</li>
       <li>If a copied photo won’t paste, right-click it and choose Copy image.</li>
     </ul>
   </details>
 </div>
 
-<template id="photo"><article><img alt="Photo from your phone"><div class="bar"><button class="copy main">Copy</button><button class="turn">Rotate</button><a>Download</a><span></span></div></article></template>
-<template id="file"><article class="doc"><p class="name"></p><div class="bar"><span></span><button class="get main">Download</button><p class="bad" role="alert"></p></div></article></template>
+<template id="photo"><article><img alt="Photo from your phone"><div class="bar"><button class="copy main">Copy</button><button class="turn">Rotate</button><a>Download</a><b class="code from"></b><span></span></div></article></template>
+<template id="file"><article class="doc"><p class="name"></p><div class="bar"><b class="code from"></b><span></span><button class="get main" hidden>Download</button><p class="bad" role="alert"></p></div></article></template>
 </body>
 </html>

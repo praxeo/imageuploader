@@ -37,7 +37,7 @@ button, a { font: inherit; color: inherit; cursor: pointer }
 #pair { display: grid; place-content: center; justify-items: center; padding: 2rem; color: #fff; background: var(--green) }
 .qr { padding: 2rem; background: #fff; view-transition-name: qr }
 .qr svg { display: block; width: min(23rem, 30vw, 62vh); height: auto; fill: var(--deep); stroke: none; shape-rendering: crispEdges }
-#more { display: none }
+#more, #keep, .from { display: none }
 
 #panel { display: flex; flex-direction: column; min-width: 0; padding: 1.5rem clamp(1.5rem, 4vw, 4rem) 2rem }
 main { min-width: 0 }
@@ -66,14 +66,16 @@ details ul { display: grid; gap: .5rem; max-width: 42rem; margin-top: .75rem; pa
 .items .qr { padding: .9rem; position: sticky; top: 1.5rem }
 .items .qr svg { width: 11rem }
 .items #more { display: block; text-align: center }
-.items #status { margin: 0; padding-block: 1.25rem }
+.items #status { margin: 0; padding-block: 1.25rem .5rem }
 .items #status > div { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.25rem }
 .items #status h1, .items #codes { font-size: 1.5rem }
 .items #status h1 { gap: .5rem; max-width: none }
 .items #sub { margin: 0; font-size: 1.0625rem }
 .items #link { display: none }
 #list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(21rem, 100%), 1fr)); gap: 2rem 1.5rem; align-items: start }
+.items #keep { display: block; margin-bottom: 1.25rem }
 .items #list { margin-bottom: 2.5rem }
+.many .from { display: inline; color: var(--green) } /* says who sent what, once there is more than one phone */
 article > img { display: block; width: 100%; height: min(28rem, 62vh); object-fit: scale-down; background: var(--plate) }
 .name { padding: 1.5rem; font-size: 1.25rem; overflow-wrap: anywhere; background: var(--plate) }
 .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .75rem }
@@ -88,13 +90,13 @@ article > img { display: block; width: 100%; height: min(28rem, 62vh); object-fi
 .off .qr { opacity: .3 }
 .off #codes, .off .check, .off.items #more { display: none }
 
-@media (max-width: 820px) {
+@media (max-width: 760px) {
   .desk, .items.desk { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 0 }
   .qr svg { width: min(18rem, 70vw) }
   .items .qr { position: static }
 }
 /* On a phone there is nothing to scan; the headline says to use a computer. */
-@media (max-width: 820px) and (pointer: coarse) { #pair, #link { display: none } }
+@media (max-width: 760px) and (pointer: coarse) { #pair, #link { display: none } }
 
 /* ---- the phone ---- */
 

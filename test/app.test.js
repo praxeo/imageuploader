@@ -1,7 +1,9 @@
 import test, { before, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, open as openFile, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, devices } from "playwright";
 import { filesUnder, startRecorder, startWorker } from "./helpers.js";
 
@@ -148,8 +150,94 @@ test("a server that only pretends to deliver is caught", async () => {
   await pickPhoto(phone);
   await phone.click("#send");
   await phone.waitForSelector("body.unsafe");
-  assert.doesNotMatch(await phone.textContent("main"), /\bSent\b/);
+  assert.notEqual(await phone.textContent("#items .state"), "Sent");
   assert.ok(await phone.isDisabled("#send"));
+});
+
+test("a file damaged on the way is not called sent, and can be sent again", async () => {
+  const { computer, phone } = await pair();
+  let damage = true;
+  await phone.route("**/files/*/2", route => {
+    const body = route.request().postDataBuffer();
+    if (damage) body[100] ^= 1;
+    route.continue({ postData: body });
+  });
+  const file = randomBytes(9 * 1024 * 1024);
+  await pickFile(phone, "op-note.pdf", file);
+  await phone.click("#send");
+  await phone.waitForFunction(() => document.getElementById("send").textContent === "Try again");
+  assert.match(await phone.textContent("#msg"), /did not arrive intact/);
+  assert.match(await computer.textContent("article .bad"), /did not arrive intact/);
+  assert.ok(!await computer.isVisible("article .get"));
+
+  damage = false;
+  await phone.click("#send");
+  await sent(phone);
+  const [download] = await Promise.all([computer.waitForEvent("download"), computer.locator("article .get").first().click()]);
+  assert.ok((await readFile(await download.path())).equals(file));
+});
+
+test("a file is called sent only once the computer has opened it", async () => {
+  const { computer, phone } = await pair();
+  let release;
+  const held = new Promise(ok => release = ok);
+  await computer.route("**/files/*", async route => { await held; route.continue(); });
+  await pickFile(phone, "op-note.pdf", randomBytes(1000));
+  await phone.click("#send");
+  await computer.waitForSelector("article");
+  await phone.waitForTimeout(500);
+  assert.notEqual(await phone.textContent("#items .state"), "Sent");
+  release();
+  await sent(phone);
+  assert.ok(await computer.isVisible("article .get"));
+});
+
+test("a dropped request is retried without anyone noticing", async () => {
+  const { computer, phone } = await pair();
+  let drop = true;
+  await phone.route("**/files/*/2", route => { if (!drop) return route.continue(); drop = false; route.abort(); });
+  const starts = [];
+  phone.on("request", r => r.url().endsWith("/files") && starts.push(r));
+  await pickFile(phone, "op-note.pdf", randomBytes(9 * 1024 * 1024));
+  await phone.click("#send");
+  await sent(phone);
+  assert.equal(starts.length, 1, "the upload should carry on, not start over");
+  assert.equal(await computer.locator("article").count(), 1);
+});
+
+test("a computer that does not answer is not left looking verified", async () => {
+  const { phone } = await pair();
+  await phone.route("**/send", route => route.fulfill({ status: 504, body: "The computer did not answer" }));
+  await pickPhoto(phone);
+  await phone.click("#send");
+  await phone.waitForSelector("body.gone", { timeout: 1000 });
+  assert.match(await phone.textContent("#msg"), /isn’t answering/);
+});
+
+test("the computer warns before unsaved photos are lost, and not after they are saved", async () => {
+  const { computer, phone } = await pair();
+  const closing = async () => {
+    const asked = computer.waitForEvent("dialog", { timeout: 700 }).then(async d => { await d.dismiss(); return d.type(); }, () => null);
+    await computer.evaluate(() => { setTimeout(() => location.reload()); });
+    return asked;
+  };
+  assert.ok(!await computer.isVisible("#keep"));
+  await pickPhoto(phone);
+  await phone.click("#send");
+  await sent(phone);
+  assert.match(await computer.textContent("#keep:visible"), /close or reload/);
+  assert.ok((await computer.locator("#keep").boundingBox()).y < 300, "without scrolling");
+  assert.equal(await closing(), "beforeunload");
+  await computer.click("article .copy");
+  await computer.waitForFunction(() => document.querySelector("article .copy").textContent === "Copied");
+  assert.equal(await closing(), null);
+});
+
+test("an upright iPad still shows the code to scan", async () => {
+  const pad = await open(recorder.url, { viewport: { width: 768, height: 1024 }, hasTouch: true, isMobile: true });
+  await pad.waitForSelector(".qr svg");
+  assert.ok(await pad.isVisible(".qr"));
+  assert.match(await pad.textContent("#head"), /Scan/);
 });
 
 test("a replayed message does not add a second photo", async () => {
@@ -167,10 +255,9 @@ test("a replayed message does not add a second photo", async () => {
 
 test("trying again after a lost answer does not add a second photo", async () => {
   const { computer, phone } = await pair();
-  let lost = false;
+  let losses = 3; // the page tries three times by itself
   await phone.route("**/send", async route => {
-    if (lost) return route.continue();
-    lost = true;
+    if (!losses--) { losses = 0; return route.continue(); }
     await route.fetch();
     await route.abort();
   });
@@ -185,10 +272,9 @@ test("trying again after a lost answer does not add a second photo", async () =>
 
 test("a photo rotated after a lost answer is sent as the new picture", async () => {
   const { computer, phone } = await pair();
-  let lost = false;
+  let losses = 3; // the page tries three times by itself
   await phone.route("**/send", async route => {
-    if (lost) return route.continue();
-    lost = true;
+    if (!losses--) { losses = 0; return route.continue(); }
     await route.fetch();
     await route.abort();
   });
@@ -224,6 +310,7 @@ test("two phones can send to one computer, each with its own code", async () => 
   await Promise.all([phone.click("#send"), second.click("#send")]);
   await Promise.all([sent(phone), sent(second)]);
   assert.equal(await computer.locator("article").count(), 2);
+  assert.deepEqual((await computer.locator("article .from:visible").allTextContents()).sort(), [...codes].sort());
 });
 
 test("after a dropped connection the same phone can send without a new scan", async () => {
@@ -309,4 +396,14 @@ test("files that are empty or too large are explained, not sent", async () => {
   await pickFile(phone, "empty.pdf", Buffer.alloc(0));
   assert.match(await phone.textContent("li .state"), /empty/);
   assert.ok(!await phone.isVisible("#send"));
+
+  const dir = await mkdtemp(join(tmpdir(), "relay-big-"));
+  try {
+    const big = await openFile(join(dir, "big.mov"), "w");
+    await big.truncate(1024 ** 3 + 1); // takes up no space
+    await big.close();
+    await phone.setInputFiles("#files", join(dir, "big.mov"));
+    assert.match(await phone.textContent("li:last-child .state"), /up to 1\.00 GB/);
+    assert.ok(!await phone.isVisible("#send"));
+  } finally { await rm(dir, { recursive: true }); }
 });

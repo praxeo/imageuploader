@@ -7,6 +7,7 @@ import { roomFor, sealedSize, FILE_CHUNK, FILE_MAX, TAG } from "../public/crypto
 const MAX_MESSAGE = 3 * 1024 * 1024;
 const PIECE = FILE_CHUNK + TAG;
 const ANSWER_MS = 30 * 1000;
+const RETRY_MS = 10 * 60 * 1000;
 const LOCAL = ["localhost", "127.0.0.1"];
 
 const text = (body, status) => new Response(body, { status });
@@ -44,7 +45,8 @@ export default {
 async function route(request, env, url) {
   const page = name => env.ASSETS.fetch(new URL(name, url));
 
-  const api = url.pathname.match(/^\/api\/([\w-]{16})\/(.+)$/);
+  // Only these exact addresses reach a room, so nothing can slip past the checks below.
+  const api = url.pathname.match(/^\/api\/([\w-]{16})\/(ws|send|files(?:\/[0-9a-f-]{36}(?:\/\d{1,4})?)?)$/);
   if (!api) {
     if (request.method !== "GET") return text("Not found", 404);
     if (url.pathname === "/") return page("/desktop.html");
@@ -88,7 +90,10 @@ export class RelayRoom extends DurableObject {
       if (!this.computer) return text("No computer connected", 409);
       if (!id && request.method === "POST") return this.startFile(request, room);
       const upload = await this.ctx.storage.get(`upload:${id}`);
-      if (!upload) return text("Upload not found", 404);
+      if (!upload) {
+        const finished = !part && await this.ctx.storage.get(`file:${id}`); // a repeat after a lost answer
+        return finished ? text("Stored") : text("Upload not found", 404);
+      }
       if (part && request.method === "PUT") return this.storePiece(request, upload, Number(part));
       if (!part && request.method === "POST") return this.finishFile(request, upload, id);
     }
@@ -175,9 +180,11 @@ export class RelayRoom extends DurableObject {
     let next = Infinity;
     for (const [name, { key, uploadId, expiresAt }] of await this.ctx.storage.list()) {
       if (expiresAt > now) { next = Math.min(next, expiresAt); continue; }
-      if (name.startsWith("file:")) await this.env.FILES.delete(key);
-      else await this.env.FILES.resumeMultipartUpload(key, uploadId).abort().catch(() => {});
-      await this.ctx.storage.delete(name);
+      try {
+        if (name.startsWith("file:")) await this.env.FILES.delete(key);
+        else await this.env.FILES.resumeMultipartUpload(key, uploadId).abort();
+        await this.ctx.storage.delete(name);
+      } catch { next = Math.min(next, now + RETRY_MS); }
     }
     if (next < Infinity) await this.ctx.storage.setAlarm(next);
   }
