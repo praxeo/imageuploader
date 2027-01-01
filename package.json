@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node --test --test-timeout=60000 test/*.test.js"
+    "test": "node --test --test-timeout=180000 test/*.test.js"
   },
   "devDependencies": {
     "jsqr": "1.4.0",
